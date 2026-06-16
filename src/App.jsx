@@ -1,231 +1,361 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Trophy, Medal, Upload, Star, AlertTriangle, TrendingDown, Crown, Activity } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Wallet, Plus, Trash2, Pencil, Check, X, CalendarClock,
+  PiggyBank, AlertTriangle, TrendingUp, TrendingDown, Tag
+} from 'lucide-react';
 
-// Dati iniziali estratti dal tuo file CSV
-const initialData = [
-  { name: "robi", score: 87, importance: 5, date: "25/03/2026 15.05.46" },
-  { name: "GanDuce", score: 74, importance: 5, date: "25/03/2026 18.49.21" },
-  { name: "Felu", score: 71, importance: 2, date: "25/03/2026 14.53.03" },
-  { name: "Sir Devid", score: 57, importance: 3, date: "25/03/2026 21.48.46" },
-  { name: "giorgix ", score: 50, importance: 4, date: "25/03/2026 20.12.51" },
-  { name: "Tommy", score: 45, importance: 3, date: "25/03/2026 15.07.26" },
-  { name: "Frume", score: 21, importance: 2, date: "25/03/2026 16.20.44" },
+const STORAGE_KEY = 'budget-tracker:v1';
+
+const DEFAULT_CATEGORIES = [
+  'Casa', 'Spesa', 'Trasporti', 'Bollette', 'Svago', 'Salute', 'Altro'
 ];
 
+const todayISO = () => new Date().toISOString().slice(0, 10);
+
+const loadState = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
+const emptyForm = {
+  id: null,
+  description: '',
+  amount: '',
+  category: DEFAULT_CATEGORIES[0],
+  date: todayISO(),
+  paid: false,
+};
+
 export default function App() {
-  const [leaderboard, setLeaderboard] = useState([]);
-  const fileInputRef = useRef(null);
+  const saved = loadState();
 
-  // Inizializza e ordina la classifica al caricamento
+  const [monthlyBudget, setMonthlyBudget] = useState(saved?.monthlyBudget ?? 1000);
+  const [budgetInput, setBudgetInput] = useState(String(saved?.monthlyBudget ?? 1000));
+  const [categoryBudgets, setCategoryBudgets] = useState(
+    saved?.categoryBudgets ?? Object.fromEntries(DEFAULT_CATEGORIES.map(c => [c, 0]))
+  );
+  const [transactions, setTransactions] = useState(saved?.transactions ?? []);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState(null);
+
   useEffect(() => {
-    const sorted = [...initialData].sort((a, b) => b.score - a.score);
-    setLeaderboard(sorted);
-  }, []);
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ monthlyBudget, categoryBudgets, transactions })
+    );
+  }, [monthlyBudget, categoryBudgets, transactions]);
 
-  const getStatus = (score) => {
-    if (score >= 80) return { label: 'PRIME', icon: <Crown size={14} className="ml-1" />, color: 'bg-yellow-400 text-yellow-900 border-yellow-500 shadow-[0_0_10px_rgba(250,204,21,0.5)]' };
-    if (score <= 20) return { label: 'SPRIME', icon: <TrendingDown size={14} className="ml-1" />, color: 'bg-red-500 text-white border-red-600 shadow-[0_0_10px_rgba(239,68,68,0.5)]' };
-    return { label: 'NORMALE', icon: <Activity size={14} className="ml-1" />, color: 'bg-blue-400 text-blue-950 border-blue-500' };
-  };
+  const currentMonthKey = todayISO().slice(0, 7);
 
-  const handleFileUpload = (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
+  const monthTransactions = useMemo(
+    () => transactions.filter(t => t.date.slice(0, 7) === currentMonthKey),
+    [transactions, currentMonthKey]
+  );
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const text = e.target.result;
-      parseCSV(text);
-    };
-    reader.readAsText(file);
-  };
+  const totalSpent = useMemo(
+    () => monthTransactions.filter(t => t.paid).reduce((sum, t) => sum + Number(t.amount), 0),
+    [monthTransactions]
+  );
 
-  const parseCSV = (text) => {
-    const lines = text.split('\n').map(l => l.trim()).filter(l => l);
-    if (lines.length < 2) return;
+  const totalPlanned = useMemo(
+    () => monthTransactions.filter(t => !t.paid).reduce((sum, t) => sum + Number(t.amount), 0),
+    [monthTransactions]
+  );
 
-    const parsedData = [];
-    
-    // Partiamo da 1 per saltare l'intestazione
-    for (let i = 1; i < lines.length; i++) {
-      // Gestione semplice della divisione per virgola (ignorando virgole nei testi tra virgolette per questo caso specifico)
-      // Per una regex più complessa se i nomi hanno virgole: lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g)
-      const cols = lines[i].split(',');
-      
-      if (cols.length >= 5) {
-        // Pulisci le colonne da eventuali virgolette
-        const cleanCols = cols.map(c => c.replace(/^"|"$/g, '').trim());
-        
-        parsedData.push({
-          date: cleanCols[0],
-          email: cleanCols[1],
-          name: cleanCols[2],
-          score: parseInt(cleanCols[3], 10),
-          importance: parseInt(cleanCols[4], 10) || 0
-        });
-      }
+  const remaining = monthlyBudget - totalSpent - totalPlanned;
+
+  const spentByCategory = useMemo(() => {
+    const map = {};
+    for (const t of monthTransactions) {
+      map[t.category] = (map[t.category] || 0) + Number(t.amount);
     }
+    return map;
+  }, [monthTransactions]);
 
-    const sorted = parsedData.sort((a, b) => b.score - a.score);
-    setLeaderboard(sorted);
+  const upcoming = useMemo(
+    () => [...transactions]
+      .filter(t => !t.paid)
+      .sort((a, b) => a.date.localeCompare(b.date)),
+    [transactions]
+  );
+
+  const history = useMemo(
+    () => [...transactions]
+      .filter(t => t.paid)
+      .sort((a, b) => b.date.localeCompare(a.date)),
+    [transactions]
+  );
+
+  const handleSaveBudget = () => {
+    const value = parseFloat(budgetInput.replace(',', '.'));
+    if (!isNaN(value) && value >= 0) setMonthlyBudget(value);
   };
 
-  const renderStars = (count) => {
-    return Array.from({ length: 5 }).map((_, index) => (
-      <Star 
-        key={index} 
-        size={14} 
-        className={index < count ? "text-yellow-400 fill-yellow-400" : "text-slate-600"} 
-      />
+  const handleCategoryBudgetChange = (cat, value) => {
+    const num = parseFloat(value.replace(',', '.'));
+    setCategoryBudgets(prev => ({ ...prev, [cat]: isNaN(num) ? 0 : num }));
+  };
+
+  const resetForm = () => {
+    setForm(emptyForm);
+    setEditingId(null);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const amount = parseFloat(String(form.amount).replace(',', '.'));
+    if (!form.description.trim() || isNaN(amount) || amount <= 0 || !form.date) return;
+
+    if (editingId) {
+      setTransactions(prev => prev.map(t =>
+        t.id === editingId ? { ...t, ...form, amount } : t
+      ));
+    } else {
+      setTransactions(prev => [
+        ...prev,
+        { ...form, id: crypto.randomUUID(), amount },
+      ]);
+    }
+    resetForm();
+  };
+
+  const handleEdit = (t) => {
+    setForm({ ...t, amount: String(t.amount) });
+    setEditingId(t.id);
+  };
+
+  const handleDelete = (id) => {
+    setTransactions(prev => prev.filter(t => t.id !== id));
+    if (editingId === id) resetForm();
+  };
+
+  const togglePaid = (id) => {
+    setTransactions(prev => prev.map(t =>
+      t.id === id ? { ...t, paid: !t.paid } : t
     ));
   };
 
-  // Prepara i dati per il podio (primi 3)
-  const top3 = leaderboard.slice(0, 3);
-  const restOfPlayers = leaderboard.slice(3);
-
-  // Ordine per la visualizzazione grafica del podio: 2°, 1°, 3°
-  const podiumOrder = top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3;
+  const fmt = (n) => n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 font-sans p-4 md:p-8">
-      <div className="max-w-4xl mx-auto">
-        
-        {/* Header */}
-        <header className="flex flex-col md:flex-row items-center justify-between mb-12 bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl">
-          <div className="flex items-center gap-4 mb-4 md:mb-0">
-            <div className="bg-gradient-to-br from-yellow-400 to-orange-500 p-3 rounded-xl shadow-lg shadow-yellow-500/20">
-              <Trophy className="text-slate-950" size={32} />
-            </div>
-            <div>
-              <h1 className="text-3xl font-black bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent uppercase tracking-tight">
-                Classifica del Prime
-              </h1>
-              <p className="text-slate-400 text-sm mt-1">Chi è al top della forma? Scopriamolo.</p>
-            </div>
+      <div className="max-w-5xl mx-auto">
+
+        <header className="flex items-center gap-4 mb-8 bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl">
+          <div className="bg-gradient-to-br from-emerald-400 to-teal-500 p-3 rounded-xl shadow-lg shadow-emerald-500/20">
+            <Wallet className="text-slate-950" size={32} />
           </div>
-          
           <div>
-            <input 
-              type="file" 
-              accept=".csv" 
-              ref={fileInputRef}
-              onChange={handleFileUpload} 
-              className="hidden" 
-              id="csv-upload"
-            />
-            <label 
-              htmlFor="csv-upload" 
-              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 transition-colors px-5 py-3 rounded-xl cursor-pointer font-semibold shadow-lg shadow-indigo-500/20"
-            >
-              <Upload size={20} />
-              <span>Carica CSV Aggiornato</span>
-            </label>
+            <h1 className="text-3xl font-black bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent uppercase tracking-tight">
+              Agenda Spese
+            </h1>
+            <p className="text-slate-400 text-sm mt-1">Pianifica il budget e tieni traccia delle transazioni in arrivo.</p>
           </div>
         </header>
 
-        {/* Podium Section */}
-        {top3.length >= 3 && (
-          <div className="flex items-end justify-center gap-2 md:gap-6 mb-16 pt-8 h-64">
-            {/* 2nd Place */}
-            <div className="flex flex-col items-center w-28 md:w-36 animate-[bounce_1s_ease-in-out_0.2s_1]">
-              <div className="text-center mb-2">
-                <p className="font-bold text-lg truncate w-full px-2" title={podiumOrder[0].name}>{podiumOrder[0].name}</p>
-                <div className="flex items-center justify-center gap-1 text-slate-400">
-                  <span className="font-mono">{podiumOrder[0].score}/100</span>
-                </div>
-              </div>
-              <div className="w-full h-32 bg-gradient-to-t from-slate-800 to-slate-300/20 rounded-t-xl border-t-4 border-slate-300 flex justify-center pt-4 relative shadow-[0_0_15px_rgba(203,213,225,0.2)]">
-                <Medal size={32} className="text-slate-300 drop-shadow-md" />
-                <span className="absolute top-14 text-4xl font-black text-slate-700/50">2</span>
-              </div>
+        {/* Budget overview */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+          <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5">
+            <div className="flex items-center gap-2 text-slate-400 text-sm font-semibold mb-2">
+              <PiggyBank size={16} /> Budget mensile
             </div>
-
-            {/* 1st Place */}
-            <div className="flex flex-col items-center w-32 md:w-44 z-10 animate-[bounce_1s_ease-in-out_1]">
-              <Crown className="text-yellow-400 mb-2 drop-shadow-[0_0_10px_rgba(250,204,21,0.8)]" size={36} />
-              <div className="text-center mb-2">
-                <p className="font-black text-xl text-yellow-400 truncate w-full px-2" title={podiumOrder[1].name}>{podiumOrder[1].name}</p>
-                <div className="flex items-center justify-center gap-1 text-yellow-500/80">
-                  <span className="font-mono font-bold">{podiumOrder[1].score}/100</span>
-                </div>
-              </div>
-              <div className="w-full h-44 bg-gradient-to-t from-yellow-900/40 to-yellow-500/30 rounded-t-xl border-t-4 border-yellow-400 flex justify-center pt-4 relative shadow-[0_0_30px_rgba(250,204,21,0.3)]">
-                <Trophy size={40} className="text-yellow-400 drop-shadow-lg" />
-                <span className="absolute top-16 text-6xl font-black text-yellow-700/30">1</span>
-              </div>
-            </div>
-
-            {/* 3rd Place */}
-            <div className="flex flex-col items-center w-28 md:w-36 animate-[bounce_1s_ease-in-out_0.4s_1]">
-              <div className="text-center mb-2">
-                <p className="font-bold text-lg text-orange-200 truncate w-full px-2" title={podiumOrder[2].name}>{podiumOrder[2].name}</p>
-                <div className="flex items-center justify-center gap-1 text-orange-300/60">
-                  <span className="font-mono">{podiumOrder[2].score}/100</span>
-                </div>
-              </div>
-              <div className="w-full h-24 bg-gradient-to-t from-orange-950 to-orange-700/30 rounded-t-xl border-t-4 border-orange-600 flex justify-center pt-4 relative shadow-[0_0_15px_rgba(234,88,12,0.2)]">
-                <Medal size={28} className="text-orange-500 drop-shadow-md" />
-                <span className="absolute top-12 text-3xl font-black text-orange-900/50">3</span>
-              </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                onBlur={handleSaveBudget}
+                onKeyDown={(e) => e.key === 'Enter' && handleSaveBudget()}
+                className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 w-full font-mono text-lg focus:outline-none focus:border-emerald-500"
+              />
+              <span className="text-slate-500">€</span>
             </div>
           </div>
-        )}
 
-        {/* List Section */}
-        <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
-          <div className="px-6 py-4 bg-slate-800/50 border-b border-slate-700/50 flex items-center justify-between text-xs font-bold text-slate-400 uppercase tracking-wider">
-            <div className="w-12 text-center">Pos</div>
-            <div className="flex-1">Giocatore & Status</div>
-            <div className="w-24 text-center hidden sm:block">Fame di Prime</div>
-            <div className="w-20 text-right">Score</div>
+          <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5">
+            <div className="flex items-center gap-2 text-slate-400 text-sm font-semibold mb-2">
+              <TrendingDown size={16} /> Speso / Pianificato
+            </div>
+            <div className="text-2xl font-black font-mono">
+              €{fmt(totalSpent)} <span className="text-base text-slate-500">+ €{fmt(totalPlanned)}</span>
+            </div>
           </div>
-          
-          <div className="divide-y divide-slate-800/50">
-            {restOfPlayers.map((player, index) => {
-              const status = getStatus(player.score);
-              const rank = index + 4; // Parte dal 4° posto
-              
+
+          <div className={`rounded-2xl border p-5 ${remaining < 0 ? 'bg-red-950/40 border-red-700' : 'bg-slate-900 border-slate-800'}`}>
+            <div className="flex items-center gap-2 text-slate-400 text-sm font-semibold mb-2">
+              <TrendingUp size={16} /> Rimanente
+            </div>
+            <div className={`text-2xl font-black font-mono ${remaining < 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+              €{fmt(remaining)}
+            </div>
+          </div>
+        </div>
+
+        {/* Category budgets */}
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6 mb-8">
+          <h2 className="flex items-center gap-2 font-bold text-lg mb-4">
+            <Tag size={18} /> Budget per categoria
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {DEFAULT_CATEGORIES.map(cat => {
+              const budget = categoryBudgets[cat] || 0;
+              const spent = spentByCategory[cat] || 0;
+              const pct = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
+              const over = budget > 0 && spent > budget;
               return (
-                <div key={index} className="flex items-center px-6 py-4 hover:bg-slate-800/30 transition-colors group">
-                  <div className="w-12 text-center font-mono text-xl font-bold text-slate-500 group-hover:text-slate-300">
-                    {rank}°
+                <div key={cat} className="bg-slate-800/50 rounded-xl p-4 border border-slate-700/50">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold">{cat}</span>
+                    <input
+                      type="text"
+                      value={budget}
+                      onChange={(e) => handleCategoryBudgetChange(cat, e.target.value)}
+                      className="w-20 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-right font-mono text-sm focus:outline-none focus:border-emerald-500"
+                    />
                   </div>
-                  
-                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-                    <div className="font-bold text-lg">{player.name}</div>
-                    <div className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${status.color} w-max`}>
-                      {status.label} {status.icon}
-                    </div>
+                  <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full ${over ? 'bg-red-500' : 'bg-emerald-500'}`}
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
-
-                  <div className="w-24 hidden sm:flex justify-center gap-0.5" title={`Importanza: ${player.importance}/5`}>
-                    {renderStars(player.importance)}
-                  </div>
-
-                  <div className="w-20 text-right font-mono text-xl font-black">
-                    {player.score}
-                  </div>
+                  <div className="text-xs text-slate-400 mt-1">€{fmt(spent)} / €{fmt(budget)}</div>
                 </div>
               );
             })}
-            
-            {leaderboard.length === 0 && (
-              <div className="p-12 text-center text-slate-500 flex flex-col items-center">
-                <AlertTriangle size={48} className="mb-4 opacity-50" />
-                <p>Nessun dato presente.</p>
-                <p className="text-sm mt-1">Carica il file CSV per visualizzare la classifica.</p>
+          </div>
+        </div>
+
+        {/* Add / edit transaction form */}
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6 mb-8">
+          <h2 className="flex items-center gap-2 font-bold text-lg mb-4">
+            <Plus size={18} /> {editingId ? 'Modifica transazione' : 'Nuova transazione'}
+          </h2>
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <input
+              type="text"
+              placeholder="Descrizione"
+              value={form.description}
+              onChange={(e) => setForm(f => ({ ...f, description: e.target.value }))}
+              className="lg:col-span-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500"
+              required
+            />
+            <input
+              type="text"
+              placeholder="Importo (€)"
+              value={form.amount}
+              onChange={(e) => setForm(f => ({ ...f, amount: e.target.value }))}
+              className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-emerald-500"
+              required
+            />
+            <select
+              value={form.category}
+              onChange={(e) => setForm(f => ({ ...f, category: e.target.value }))}
+              className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500"
+            >
+              {DEFAULT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <input
+              type="date"
+              value={form.date}
+              onChange={(e) => setForm(f => ({ ...f, date: e.target.value }))}
+              className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500"
+              required
+            />
+            <div className="lg:col-span-5 flex items-center gap-3">
+              <label className="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.paid}
+                  onChange={(e) => setForm(f => ({ ...f, paid: e.target.checked }))}
+                  className="accent-emerald-500"
+                />
+                Già pagata
+              </label>
+              <div className="flex-1" />
+              {editingId && (
+                <button type="button" onClick={resetForm} className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-semibold flex items-center gap-1">
+                  <X size={16} /> Annulla
+                </button>
+              )}
+              <button type="submit" className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-bold flex items-center gap-1">
+                <Check size={16} /> {editingId ? 'Salva' : 'Aggiungi'}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* Upcoming (agenda) */}
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden mb-8">
+          <div className="px-6 py-4 bg-slate-800/50 border-b border-slate-700/50 flex items-center gap-2 font-bold">
+            <CalendarClock size={18} /> Agenda spese da affrontare
+          </div>
+          <div className="divide-y divide-slate-800/50">
+            {upcoming.map(t => (
+              <TransactionRow key={t.id} t={t} onEdit={handleEdit} onDelete={handleDelete} onTogglePaid={togglePaid} fmt={fmt} />
+            ))}
+            {upcoming.length === 0 && (
+              <div className="p-10 text-center text-slate-500 flex flex-col items-center">
+                <AlertTriangle size={36} className="mb-3 opacity-50" />
+                Nessuna spesa pianificata.
               </div>
             )}
           </div>
         </div>
 
-        {/* Info text */}
-        <div className="mt-8 text-center text-slate-500 text-sm">
-          <p>Le posizioni inferiori o uguali a 20 sono considerate <strong className="text-red-400">SPRIME</strong>.</p>
-          <p>Le posizioni uguali o superiori a 80 sono considerate <strong className="text-yellow-400">PRIME</strong>.</p>
+        {/* History */}
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div className="px-6 py-4 bg-slate-800/50 border-b border-slate-700/50 font-bold">
+            Storico transazioni pagate
+          </div>
+          <div className="divide-y divide-slate-800/50">
+            {history.map(t => (
+              <TransactionRow key={t.id} t={t} onEdit={handleEdit} onDelete={handleDelete} onTogglePaid={togglePaid} fmt={fmt} />
+            ))}
+            {history.length === 0 && (
+              <div className="p-10 text-center text-slate-500">Nessuna transazione pagata.</div>
+            )}
+          </div>
         </div>
 
+      </div>
+    </div>
+  );
+}
+
+function TransactionRow({ t, onEdit, onDelete, onTogglePaid, fmt }) {
+  return (
+    <div className="flex items-center px-6 py-4 hover:bg-slate-800/30 transition-colors group gap-4">
+      <button
+        onClick={() => onTogglePaid(t.id)}
+        title={t.paid ? 'Segna come da pagare' : 'Segna come pagata'}
+        className={`shrink-0 w-6 h-6 rounded-full border flex items-center justify-center ${t.paid ? 'bg-emerald-500 border-emerald-500' : 'border-slate-600'}`}
+      >
+        {t.paid && <Check size={14} className="text-slate-950" />}
+      </button>
+
+      <div className="flex-1 min-w-0">
+        <div className="font-semibold truncate">{t.description}</div>
+        <div className="text-xs text-slate-500 flex items-center gap-2">
+          <span>{t.date}</span>
+          <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">{t.category}</span>
+        </div>
+      </div>
+
+      <div className="font-mono font-bold text-lg">€{fmt(Number(t.amount))}</div>
+
+      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <button onClick={() => onEdit(t)} className="p-2 rounded-lg hover:bg-slate-700 text-slate-400">
+          <Pencil size={16} />
+        </button>
+        <button onClick={() => onDelete(t.id)} className="p-2 rounded-lg hover:bg-red-900/50 text-red-400">
+          <Trash2 size={16} />
+        </button>
       </div>
     </div>
   );
